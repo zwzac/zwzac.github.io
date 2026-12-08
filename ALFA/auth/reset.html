@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reset your password</title>
+<style>
+  :root { --bg: #f6f7f9; --fg: #14181f; --muted: #5a6472; --accent: #0f766e; --card: #fff; --line: #c9d0da; --bad: #b42318; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #11151b; --fg: #f1f3f6; --muted: #9aa5b4; --accent: #2dd4bf; --card: #1b212b; --line: #3a4350; --bad: #f97066; }
+  }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--fg);
+         font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { width: 100%; max-width: 420px; margin: 16px; padding: 32px 24px; background: var(--card); border-radius: 20px; box-sizing: border-box; }
+  h1 { margin: 0 0 8px; font-size: 1.5rem; text-align: center; }
+  p { margin: 0 0 16px; color: var(--muted); text-align: center; }
+  label { display: block; margin: 12px 0 4px; font-weight: 600; font-size: .9rem; }
+  input { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid var(--line); border-radius: 10px;
+          background: transparent; color: var(--fg); font: inherit; }
+  button, a.button { display: block; width: 100%; box-sizing: border-box; margin-top: 20px; padding: 12px 24px; border: 0; border-radius: 999px;
+           background: var(--accent); color: var(--bg); font: inherit; font-weight: 700; text-align: center; text-decoration: none; cursor: pointer; }
+  label.show { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-weight: 400; cursor: pointer; }
+  label.show input { width: auto; }
+  button:disabled { opacity: .6; cursor: default; }
+  #error { color: var(--bad); margin: 12px 0 0; min-height: 1.5em; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <section id="form" class="hidden">
+    <h1>Choose a new password</h1>
+    <p>Use at least 10 characters.</p>
+    <form id="f" autocomplete="off">
+      <label for="p1">New password</label>
+      <input id="p1" type="password" autocomplete="new-password" required minlength="10">
+      <label for="p2">Confirm new password</label>
+      <input id="p2" type="password" autocomplete="new-password" required minlength="10">
+      <label class="show"><input id="show" type="checkbox"> Show password</label>
+      <div id="error" role="alert"></div>
+      <button id="go" type="submit">Set new password</button>
+    </form>
+  </section>
+  <section id="done" class="hidden">
+    <h1>Password changed</h1>
+    <p>Go back to the ALFA app and log in with your new password.</p>
+    <a class="button" href="alfa://auth-callback">Open ALFA</a>
+  </section>
+  <section id="bad" class="hidden">
+    <h1>This link has expired</h1>
+    <p id="badText">Reset links work once and expire after an hour. Go back to the app, tap "Forgot password?" and ask for a new one.</p>
+  </section>
+</main>
+<script>
+(function () {
+  // The project URL and publishable key ship inside the app too; neither is a secret.
+  // ?api= is for local testing only: a link to the hosted page must never be
+  // able to choose where the new password is sent.
+  var local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  var API = (local && new URLSearchParams(location.search).get('api')) || 'https://wpefwmpxplqeeshsuwua.supabase.co';
+  var KEY = 'sb_publishable_H__P4z2Uw9pgrrOpfs9RyA_ICBU70gY';
+  var hash = new URLSearchParams(location.hash.replace(/^#/, ''));
+  var token = hash.get('access_token');
+  var isRecovery = hash.get('type') === 'recovery';
+  // Take the token out of the address bar and history.
+  history.replaceState(null, '', location.pathname);
+
+  function show(id) {
+    ['form', 'done', 'bad'].forEach(function (s) {
+      document.getElementById(s).classList.toggle('hidden', s !== id);
+    });
+  }
+  if (!token || !isRecovery) { show('bad'); return; }
+  show('form');
+
+  document.getElementById('show').addEventListener('change', function (e) {
+    var type = e.target.checked ? 'text' : 'password';
+    document.getElementById('p1').type = type;
+    document.getElementById('p2').type = type;
+  });
+
+  document.getElementById('f').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var p1 = document.getElementById('p1').value, p2 = document.getElementById('p2').value;
+    var err = document.getElementById('error'), go = document.getElementById('go');
+    err.textContent = '';
+    if (p1.length < 10) { err.textContent = 'Use at least 10 characters.'; return; }
+    if (p1 !== p2) { err.textContent = 'The two passwords do not match.'; return; }
+    go.disabled = true;
+    fetch(API + '/auth/v1/user', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', apikey: KEY, Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ password: p1 })
+    }).then(function (r) {
+      return r.json().then(function (body) { return { ok: r.ok, body: body }; });
+    }).then(function (res) {
+      if (res.ok) { show('done'); return; }
+      var code = res.body && res.body.error_code;
+      if (code === 'weak_password') err.textContent = 'That password is too weak. Use at least 10 characters.';
+      else if (code === 'same_password') err.textContent = 'Choose a password you have not used before.';
+      else if (res.body && res.body.msg && /expired|invalid|jwt/i.test(res.body.msg)) show('bad');
+      else err.textContent = (res.body && (res.body.msg || res.body.message)) || 'Something went wrong. Try again.';
+      go.disabled = false;
+    }).catch(function () {
+      err.textContent = 'No connection. Check your internet and try again.';
+      go.disabled = false;
+    });
+  });
+})();
+</script>
+</body>
+</html>
